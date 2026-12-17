@@ -30,12 +30,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
       - run: npm install --global pnpm@10.34.5
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm exec oxlint server drizzle.config.ts worker-configuration.d.ts
-      - run: pnpm exec wrangler deploy --var "APP_REVISION:${GITHUB_SHA}"
+      # The token can edit this Worker only. Manage the custom domain separately.
+      - name: Deploy the uploaded FileTransfers version
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(mktemp)"
+          WRANGLER_OUTPUT_FILE_PATH="$output" pnpm exec wrangler versions upload \
+            --var "APP_REVISION:${GITHUB_SHA}" --message "GitHub ${GITHUB_SHA}"
+          version_id="$(jq -ser '
+            map(select(.type == "version-upload" and .worker_name == "filetransfers"))
+            | select(length == 1) | .[0].version_id
+          ' "$output")"
+          [[ "$version_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || exit 1
+          pnpm exec wrangler versions deploy "${version_id}@100%" --yes --message "GitHub ${GITHUB_SHA}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 199eb4e86b9aa7df2da0adba3df29a6f
